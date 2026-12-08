@@ -1,0 +1,88 @@
+# Joins an installer that was uploaded in pieces back into one file.
+#
+# Pyrogon is built on a home connection that can't hold a 600 MB upload open: GitHub's uploader gives
+# up with "Upload body timed out due to inactivity" long before the end. So the build machine uploads
+# the installer in 25 MB pieces - each one small enough to finish - onto a draft release named
+# staging-<version>, and then runs this, which puts them back together up here where the connection
+# isn't the problem.
+#
+#   gh workflow run join-parts.yml -R PyrogonGames/downloads \
+#     -f staging=staging-26.12.8.U1 -f release=pyrogon-26.12.8.U1 -f name=Pyrogon-Setup-26.12.8.U1.exe
+#
+# The pieces are <name>.part000, .part001, ... and <name>.sha256 beside them says what the joined file
+# must hash to; a mismatch fails the run and uploads nothing.
+name: Join an installer's parts
+
+on:
+  workflow_dispatch:
+    inputs:
+      staging:
+        description: The draft release holding the pieces (staging-<version>)
+        required: true
+      release:
+        description: The release the finished file goes on (pyrogon-<version>)
+        required: true
+      name:
+        description: The finished file's name (Pyrogon-Setup-<version>.exe)
+        required: true
+      keep_staging:
+        description: Leave the staging release in place afterwards
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  join:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Fetch the pieces
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir parts
+          gh release download "${{ inputs.staging }}" -R "$GITHUB_REPOSITORY" \
+            --pattern "${{ inputs.name }}.*" --dir parts
+          ls -l parts
+
+      - name: Join them, and check the hash
+        run: |
+          cd parts
+          count=$(ls "${{ inputs.name }}".part* | wc -l)
+          echo "$count pieces"
+          test "$count" -gt 0
+          cat $(ls "${{ inputs.name }}".part* | sort) > "../${{ inputs.name }}"
+          cd ..
+          ls -l "${{ inputs.name }}"
+          if [ -f "parts/${{ inputs.name }}.sha256" ]; then
+            want=$(tr -d '[:space:]' < "parts/${{ inputs.name }}.sha256" | cut -c1-64)
+            got=$(sha256sum "${{ inputs.name }}" | cut -d' ' -f1)
+            echo "want $want"
+            echo "got  $got"
+            test "$want" = "$got"
+          else
+            echo "::warning::no .sha256 piece, so the joined file wasn't checked"
+          fi
+
+      - name: Put it on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.release }}" -R "$GITHUB_REPOSITORY" "${{ inputs.name }}" --clobber
+          gh release view "${{ inputs.release }}" -R "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[] | "\(.name) \(.size)"'
+
+      - name: Clear the pieces away
+        if: ${{ !inputs.keep_staging }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for part in parts/*; do
+            gh release delete-asset "${{ inputs.staging }}" "$(basename "$part")" -R "$GITHUB_REPOSITORY" --yes
+          done
+          left=$(gh release view "${{ inputs.staging }}" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
+          if [ "$left" = "0" ]; then
+            gh release delete "${{ inputs.staging }}" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          fi
