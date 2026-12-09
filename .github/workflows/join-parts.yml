@@ -84,5 +84,5 @@ jobs:
           done
           left=$(gh release view "${{ inputs.staging }}" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
           if [ "$left" = "0" ]; then
-            gh release delete "${{ inputs.staging }}" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            gh release delete "${{ inputs.staging }}" -R "$GITHUB_REPOSITORY" --yes
           fi
