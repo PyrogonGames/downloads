@@ -1,0 +1,41 @@
+# Copies the Linux installer from the private Pyrogon project's draft "Linux build" release onto a
+# release here, GitHub to GitHub, so it never has to go up over the home connection again.
+#
+#   gh workflow run copy-linux.yml -R PyrogonGames/downloads -f version=26.12.11.U1
+#
+# Needs the PRIVATE_RELEASES_TOKEN secret: a fine-grained token from the account that owns the private
+# project, for that one project, with Contents: Read-only. It can read releases there and nothing else.
+name: Copy the Linux installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, e.g. 26.12.11.U1
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch it from the private project
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASES_TOKEN }}
+        run: |
+          gh release download "linux-${{ inputs.version }}" -R bobbricks81-ship-it/Pyrogon \
+            --pattern "Pyrogon-Linux-${{ inputs.version }}.tar.gz"
+          ls -l
+          sha256sum "Pyrogon-Linux-${{ inputs.version }}.tar.gz"
+
+      - name: Put it on the release here
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "pyrogon-${{ inputs.version }}" -R "$GITHUB_REPOSITORY" \
+            "Pyrogon-Linux-${{ inputs.version }}.tar.gz" --clobber
+          gh release view "pyrogon-${{ inputs.version }}" -R "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[] | "\(.name) \(.size)"'
